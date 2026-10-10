@@ -55,12 +55,18 @@ class AutoChips(AddonBase):
     def run(self, minimum_storage=8):
         my_chips = self.load_chips()
         my_chips = filter_today_chips(my_chips)
+        if not my_chips:
+            self.logger.warning('No chips with known quantities are available today, skip.')
+            return
         if my_chips[0]['count'] >= minimum_storage:
             self.logger.info('All chips are exceed minimum storage, exit.')
             return
         else:
             my_chips = self.load_chips(True)
             my_chips = filter_today_chips(my_chips)
+        if not my_chips or my_chips[0]['count'] >= minimum_storage:
+            self.logger.info('No chips need replenishment after inventory refresh, exit.')
+            return
         chip = my_chips[0]
         item_stage_map = get_item_stage_map()
         stage_code = item_stage_map[chip['itemId']][0]
@@ -75,10 +81,19 @@ class AutoChips(AddonBase):
         my_items = load_inventory(self.helper, force_update, cache_key=cache_key)
         my_chips = []
         all_items = arkplanner.get_all_items()
+        if not force_update and any(
+            my_items.get(item['itemId'], 0) is None
+            for item in all_items if item['itemType'] == 'CHIP'
+        ):
+            self.logger.info('Cached chip quantities are unknown, refresh inventory.')
+            my_items = load_inventory(self.helper, True, cache_key=cache_key)
         for item in all_items:
             if item['itemType'] == 'CHIP':
-                item['count'] = my_items.get(item['itemId'], 0)
-                my_chips.append(item)
+                count = my_items.get(item['itemId'], 0)
+                if count is None:
+                    self.logger.warning('Unknown quantity for %s, skip this chip.', item['name'])
+                    continue
+                my_chips.append({**item, 'count': count})
         my_chips = sorted(my_chips, key=lambda x: x['count'])
         self.logger.info(f"my chips: {[(x['name'], x['count']) for x in my_chips]}")
         return my_chips

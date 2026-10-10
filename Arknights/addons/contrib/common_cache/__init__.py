@@ -108,19 +108,28 @@ def load_aog_data(force_update: bool = None, cache_key='%Y--%V'):
 
 def check_game_data_version():
     url = f'{game_data_url}/data_version.txt'
-    resp = requests.get(url)
+    try:
+        resp = requests.get(url, timeout=15)
+        resp.raise_for_status()
+    except requests.RequestException:
+        if not get_cache_path('data_version.txt').exists():
+            raise
+        logger.warning('Unable to check game data version; using local cache.', exc_info=True)
+        return
     if os.path.exists(get_cache_path('data_version.txt')):
         with open(get_cache_path('data_version.txt'), 'rb') as f:
             cache_version = f.read()
         if cache_version == resp.content:
             logger.debug('Game data is up to date.')
             return
-    with open(get_cache_path('data_version.txt'), 'wb') as f:
-        f.write(resp.content)
     logger.debug(f'Game data version changed, purge all game data cache.')
     for cache_path in app.cache_path.glob('*_gd_cache.json'):
         logger.debug(f'delete {cache_path}')
         os.remove(cache_path)
+    from penguin_stats import arkplanner
+    arkplanner.invalidate_cache()
+    with open(get_cache_path('data_version.txt'), 'wb') as f:
+        f.write(resp.content)
 
 
 check_game_data_version()
@@ -130,9 +139,9 @@ def load_inventory(helper: BaseAutomator, force_update=False, cache_key='%Y--%V'
     if os.path.exists(inventory_cache_file) and not force_update:
         with open(inventory_cache_file, 'r') as f:
             data = json.load(f)
-            if data['cacheTime'] == datetime.now().strftime(cache_key):
+            if data.get('cacheTime') == datetime.now().strftime(cache_key):
                 return data
-    return update_inventory(helper)
+    return update_inventory(helper, cache_key=cache_key)
 
 
 def _merge_inventory_data(merged_data, latest_data):

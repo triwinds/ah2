@@ -94,13 +94,24 @@ class StartSpStageAddon(AddonBase):
     @nav.navigate
     def run(self, stage_code: str, query_only=False):
         stage_code = stage_code.upper()
-        stage_code_map, zone_linear_map = get_stage_map()  # todo may need to fix this
+        stage_code_map, _ = get_stage_map()
         if stage_code not in stage_code_map:
             if query_only:
                 return False
             raise RuntimeError(f'无效的关卡: {stage_code}')
+
+        # ``nav`` is called while StageNavigator is deciding which addon can
+        # handle a stage.  Do not start MAA during that probe: a successful
+        # probe must return a truthy value, otherwise this addon gets reported
+        # as unsupported even though MAA has already visited the stage.
+        if query_only:
+            return True
+
         from Arknights.addons.contrib.maa.maa_cli import maa_fight
-        maa_fight(stage_code, 0)
+        result = maa_fight(stage_code, 0)
+        if result.get('error', False):
+            raise RuntimeError(f'MAA 选关失败: {stage_code}')
+        return True
 
     def nav_and_combat(self, target_stage_code, times=1000):
         self.run(target_stage_code)

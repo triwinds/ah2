@@ -227,11 +227,10 @@ def do_works():
             logger.warning('Skip do_works: another task execution is still in progress.')
             return
 
-        shutdown_maa()
-        update_cache()
-
         # 清理离线设备，避免打断其他正在使用 adb 的线程
         try:
+            shutdown_maa()
+            update_cache()
             from automator.control.adb.client import get_config_adb_server
 
             get_config_adb_server().disconnect_all_offline()
@@ -259,11 +258,17 @@ def do_works():
                     helper.addon(CommonAddon).exit_game()
                 finally:
                     close_emulator()
-        except Exception as e:
-            from util.msg_sender import send_by_tg_bot
-            send_by_tg_bot('arh-fail', traceback.format_exc())
-            print(traceback.format_exc())
-            close_emulator()
+        except Exception:
+            logger.exception('Scheduled task failed')
+            try:
+                send_by_tg_bot('arh-fail', traceback.format_exc())
+            except Exception:
+                logger.exception('Failed to send scheduled task failure notification')
+            try:
+                close_emulator()
+            except Exception:
+                logger.exception('Failed to close emulator after scheduled task failure')
+            raise
 
 
 def recruit():

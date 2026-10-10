@@ -1,4 +1,5 @@
 import importlib
+from pathlib import Path
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
@@ -8,9 +9,9 @@ from Arknights.addons.contrib.maa import maa_cli
 
 
 def import_grass_on_aog():
-    with open('cache/data_version.txt', 'rb') as f:
-        data_version = f.read()
-    response = SimpleNamespace(content=data_version, status_code=200)
+    version_file = Path(__file__).resolve().parents[1] / 'cache' / 'data_version.txt'
+    data_version = version_file.read_bytes() if version_file.exists() else b'test version'
+    response = SimpleNamespace(content=data_version, status_code=200, raise_for_status=lambda: None)
     with patch('requests.get', return_value=response):
         return importlib.import_module('Arknights.addons.contrib.grass_on_aog')
 

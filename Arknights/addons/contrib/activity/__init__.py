@@ -150,11 +150,9 @@ class ActivityAddOn(AddonBase):
         target_stage_code = target_stage_code.upper()
         try:
             return self._run(target_stage_code, query_only)
-        except:
-            self.logger.info('try to nav with maa...')
-            from Arknights.addons.contrib.maa.maa_cli import maa_fight
-            res = maa_fight(target_stage_code, 0)
-            return not res.get('error', False)
+        except Exception:
+            self.logger.exception('活动导航失败: %s', target_stage_code)
+            raise
 
     def _run(self, target_stage_code, query_only=False):
         if not query_only:
@@ -172,10 +170,14 @@ class ActivityAddOn(AddonBase):
             # before its first detect/record cache is created.  Otherwise the
             # generic StartSpStageAddon claims it and asks MAA to navigate.
             return True
-        all_items_map = arkplanner.get_all_items_map()
+        try:
+            all_items_map = arkplanner.get_all_items_map()
+        except Exception:
+            self.logger.warning('无法读取掉落名称，使用材料 ID 继续导航', exc_info=True)
+            all_items_map = {}
         rewards = target_stage['stageDropInfo']['displayDetailRewards']
         # print(rewards)
-        stage_drops = [all_items_map[reward["id"]]["name"] for reward in rewards
+        stage_drops = [all_items_map.get(reward["id"], {}).get('name', reward['id']) for reward in rewards
                        if reward["type"] == "MATERIAL" and reward["dropType"] == "NORMAL"]
         self.logger.info(f"{target_stage['code']}: {target_stage['name']}, 关卡掉落: {stage_drops}")
         if has_success_detect(target_stage["zoneId"]) or not self.addon(RecordAddon).get_record_path(record_name):
@@ -186,8 +188,12 @@ class ActivityAddOn(AddonBase):
                 self.logger.info(f'执行操作记录 {record_name}')
                 self.addon(RecordAddon).replay_custom_record(record_name)
                 self.addon(StageNavigator).find_and_tap_stage_by_ocr(None, target_stage_code, stage_linear)
+            else:
+                raise RuntimeError(f'无法进入活动区域: {target_stage_code}')
         elif self.addon(RecordAddon).try_replay_record(record_name, True):
             self.addon(StageNavigator).find_and_tap_stage_by_ocr(None, target_stage_code, stage_linear)
+        else:
+            raise RuntimeError(f'活动导航记录执行失败: {record_name}')
 
     def nav_and_combat(self, target_stage_code, times=1000):
         self.run(target_stage_code)

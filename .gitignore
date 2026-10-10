@@ -115,6 +115,7 @@ storage/1.txt
 storage/package.txt
 test*.py
 start*.py
+!tests/*_test.py
 exec-start*.bat
 *_cache.json
 

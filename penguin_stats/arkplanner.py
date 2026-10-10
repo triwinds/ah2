@@ -3,21 +3,39 @@ import requests
 import os
 import json
 from datetime import datetime
+from pathlib import Path
 import app
 
 penguin_base_url = 'https://penguin-stats.io/PenguinStats'
 cache_path = app.cache_path.joinpath('penguin_cache.json')
 
 
+def _game_data_version():
+    version_path = app.cache_path / 'data_version.txt'
+    return version_path.read_text().strip() if version_path.exists() else None
+
+
+def invalidate_cache():
+    cache_path.unlink(missing_ok=True)
+    load_cache.cache_clear()
+    get_all_materials.cache_clear()
+    get_main_stage_map.cache_clear()
+
+
 def update_cache():
     cache = {
         'cache_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'game_data_version': _game_data_version(),
         'items': get_all_items_from_api(),
         'stages': get_all_stages_from_api()
     }
-    with open(cache_path, 'w') as f:
+    temporary_path = Path(str(cache_path) + '.tmp')
+    with temporary_path.open('w') as f:
         json.dump(cache, f)
+    os.replace(temporary_path, cache_path)
     load_cache.cache_clear()
+    get_all_materials.cache_clear()
+    get_main_stage_map.cache_clear()
     return load_cache()
 
 
@@ -25,17 +43,22 @@ def update_cache():
 def load_cache():
     if os.path.exists(cache_path):
         with open(cache_path, 'r') as f:
-            return json.load(f)
-    else:
-        return update_cache()
+            cache = json.load(f)
+        if cache.get('game_data_version') == _game_data_version():
+            return cache
+    return update_cache()
 
 
 def get_all_items_from_api():
-    return requests.get(penguin_base_url + '/api/v2/items').json()
+    response = requests.get(penguin_base_url + '/api/v2/items', timeout=15)
+    response.raise_for_status()
+    return response.json()
 
 
 def get_all_stages_from_api():
-    return requests.get(penguin_base_url + '/api/v2/stages').json()
+    response = requests.get(penguin_base_url + '/api/v2/stages', timeout=15)
+    response.raise_for_status()
+    return response.json()
 
 
 def get_all_items():

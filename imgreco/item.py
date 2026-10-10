@@ -11,6 +11,7 @@ from util import cvimage as Image, cvimage
 import requests
 import os
 import logging
+import re
 import app
 
 from util.richlog import get_logger
@@ -198,31 +199,8 @@ def preprocess(img: cv2.typing.MatLike):
     lower_bright = np.array([180, 180, 180])
     upper_bright = np.array([255, 255, 255])
 
-    # 基于颜色范围创建掩码
-    bright_mask = cv2.inRange(img, lower_bright, upper_bright)
-
-    # 进行形态学操作，增强文本可见性
-    # 创建一个小的椭圆形核
-    # kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (1, 1))
-    # 膨胀操作，使文字更粗
-    # dilated = cv2.dilate(bright_mask, kernel, iterations=1)
-    # 闭操作，填充文字内的小空隙
-    # closed = cv2.morphologyEx(dilated, cv2.MORPH_CLOSE, kernel)
-    # closed = dilated
-    closed = bright_mask
-
-    # 去除细小噪声：过滤不够大的连通区域
-    contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    for contour in contours:
-        x, y, w, h = cv2.boundingRect(contour)
-        if w <= 1:
-            # 用黑色填充宽度小于等于1的区域
-            cv2.drawContours(closed, [contour], -1, 0, thickness=cv2.FILLED)
-        if h <= 13:
-            # 用黑色填充高度小于等于13的区域
-            cv2.drawContours(closed, [contour], -1, 0, thickness=cv2.FILLED)
-
-    return closed
+    # 小数点和小字号数字也是有效的连通区域，不能按固定尺寸当作噪声删除。
+    return cv2.inRange(img, lower_bright, upper_bright)
 
 
 def do_num_ocr(numimg: Image):
@@ -238,30 +216,39 @@ def do_num_ocr(numimg: Image):
             return array
         return image.convert('BGR').array
 
-    richlogger.logimage(numimg)
-    result = ocr_engine(to_ocr_input(numimg), use_det=False, use_cls=False, use_rec=True)
-    if len(result.txts) > 1:
-        richlogger.logtext(f'{result=}')
-    if not result.txts or not result.scores or result.scores[0] < 0.95:
-        processed = preprocess(numimg.array)  # 二值化预处理
-        processed = crop_to_min_bounding_rect(processed)  # 去除多余黑框
-        processed = add_black_border(processed, border_size=3)  # 加上3像素黑框
-        numimg = crop_blackedge(Image.fromarray(processed))
-        richlogger.logimage(numimg)
-        result = ocr_engine(to_ocr_input(numimg), use_det=False, use_cls=False, use_rec=True)
-        if len(result.txts) > 1:
-            richlogger.logtext(f'{result=}')
-    if not result.txts or not result.scores:
+    def parse_result(result):
+        if not result.txts or not result.scores:
+            return None
+        text = result.txts[0]
+        final_txt = ''.join(c for c in text if c in '0123456789.万')
+        richlogger.logtext(
+            f"OCR: text: '{text}', final text: '{final_txt}', score: {result.scores[0]}"
+        )
+        if result.scores[0] > 0.5:
+            return _parse_qty_text(final_txt)
         return None
 
-    text = result.txts[0]
-    final_txt = ''
-    for c in text:
-        if c in '0123456789.万':
-            final_txt += c
-    richlogger.logtext(f"OCR: text: '{result.txts[0]}', final text: '{final_txt}', score: {result.scores[0]}")
-    if result.scores[0] > 0.5:
-        return _parse_qty_text(final_txt)
+    richlogger.logimage(numimg)
+    result = ocr_engine(to_ocr_input(numimg), use_det=False, use_cls=False, use_rec=True)
+    quantity = parse_result(result)
+    if quantity is not None and result.scores[0] >= 0.95:
+        return quantity
+
+    processed = preprocess(to_ocr_input(numimg))  # 二值化预处理
+    if np.any(processed):
+        # 用所有字符的外接矩形裁边，保留字符间隙和小数点。
+        processed = crop_to_min_bounding_rect(processed)
+        processed = add_black_border(processed, border_size=3)
+        processed_img = Image.fromarray(processed)
+        richlogger.logimage(processed_img)
+        result = ocr_engine(to_ocr_input(processed_img), use_det=False, use_cls=False, use_rec=True)
+        processed_quantity = parse_result(result)
+        if processed_quantity is not None:
+            return processed_quantity
+
+    if quantity is None:
+        logger.warning('Unable to recognize item quantity; leaving it unknown for inventory retry')
+    return quantity
 
 
 def get_quantity(itemimg, item_id=None):
@@ -302,9 +289,15 @@ def get_quantity(itemimg, item_id=None):
 def _parse_qty_text(qty_text):
     if not qty_text:
         return None
-    qty_base = float(qty_text.replace(' ', '').replace('万', ''))
+    qty_text = ''.join(qty_text.split())
+    if not re.fullmatch(r'(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)万?', qty_text):
+        return None
     qty_scale = 10000 if '万' in qty_text else 1
-    return int(qty_base * qty_scale)
+    try:
+        qty_base = float(qty_text.removesuffix('万'))
+        return int(qty_base * qty_scale)
+    except (ValueError, OverflowError):
+        return None
 
 
 def tell_item(itemimg, with_quantity=True, learn_unrecognized=False) -> RecognizedItem:

@@ -351,18 +351,21 @@ def restart_all():
         start_redroid()
         # unlock_phone()
     retry_count = 1 if os.name == "nt" else 5
-    while retry_count > 0:
+    for attempt in range(retry_count):
         try:
             reconnect_helper()
             helper = get_helper()
-            start_and_login_arknights(helper)
-            break
+            success, message = start_and_login_arknights(helper)
+            if not success:
+                raise RuntimeError(message)
+            return
         except RuntimeError as e:
-            logger.error(e)
+            logger.error("Game startup attempt %d/%d failed: %s", attempt + 1, retry_count, e)
+            if attempt == retry_count - 1:
+                raise RuntimeError(f"Game failed to start after {retry_count} attempts: {e}") from e
             logger.info("Closing arknights...")
             helper = get_helper()
             helper.control.adb.shell("am force-stop com.hypergryph.arknights")
-            retry_count -= 1
 
 
 def check_and_click_cache_repair() -> bool:
@@ -449,7 +452,7 @@ def check_and_click_cache_repair() -> bool:
 
 def maa_startup_with_retry(
     helper: BaseAutomator = None, max_retry: int = 3
-) -> Tuple[bool, str]:
+) -> None:
     """
     Start game using MAA CLI with retry mechanism.
     After each startup, use back_to_main to verify. If failed, force kill game and retry.
@@ -504,28 +507,31 @@ def start_and_login_arknights(helper=None) -> Tuple[bool, str]:
 
     # Try MAA CLI first with retry
     try:
-        maa_startup_with_retry(max_retry=4)
+        maa_startup_with_retry(helper, max_retry=4)
         return True, "MAA startup completed successfully"
     except Exception as e:
+        maa_error = str(e)
         logger.error(f"MAA startup failed: {str(e)}")
         logger.info("maa startup 失败, 尝试修复资源")
-        if check_and_click_cache_repair():
-            try:
-                maa_startup_with_retry(max_retry=3)
-            except Exception as e:
-                logger.error(f"修复资源后，maa startup 错误: {str(e)}")
+        try:
+            if check_and_click_cache_repair():
+                maa_startup_with_retry(helper, max_retry=3)
+                return True, "MAA startup completed successfully after resource repair"
+        except Exception as repair_error:
+            logger.error("Resource repair startup failed: %s", repair_error)
 
     # Fallback to ADB method if MAA CLI failed
     try:
         logger.info("Falling back to ADB startup method")
         start_and_login_arknights_adb(helper)
+        helper.addon(CommonAddon).back_to_main()
         logger.info("ADB startup completed successfully")
         return True, "Fallback to ADB startup method completed successfully"
     except Exception as e:
         logger.error(f"ADB startup failed: {str(e)}")
         return (
             False,
-            f"Both MAA CLI and ADB startup failed. MAA error: {str(e)}, ADB error: {str(e)}",
+            f"Both MAA CLI and ADB startup failed. MAA error: {maa_error}, ADB error: {str(e)}",
         )
 
 
