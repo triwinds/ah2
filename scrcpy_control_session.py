@@ -407,7 +407,8 @@ class ScrcpyControlSession:
             'control=true '
             'clipboard_autosync=false '
             'power_on=false '
-            'raw_stream=true'
+            'send_device_meta=false '
+            'send_dummy_byte=true'
         )
 
     def _connect_control_socket(self, local_port: int) -> socket.socket:
@@ -416,15 +417,24 @@ class ScrcpyControlSession:
         while time.monotonic() < deadline:
             sock = None
             try:
-                sock = socket.create_connection(('127.0.0.1', local_port), timeout=self.CONNECT_RETRY_INTERVAL_SECONDS)
+                remaining = max(0.001, deadline - time.monotonic())
+                sock = socket.create_connection(
+                    ('127.0.0.1', local_port),
+                    timeout=min(self.CONNECT_RETRY_INTERVAL_SECONDS, remaining),
+                )
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                # adb forward accepts TCP before the Android server is listening.
+                # Only scrcpy's dummy byte proves that this tunnel reached it.
+                sock.settimeout(max(0.001, deadline - time.monotonic()))
+                if sock.recv(1) != b'\x00':
+                    raise ConnectionError('scrcpy control connection closed or invalid before readiness handshake')
                 sock.settimeout(None)
                 return sock
             except OSError as error:
                 last_error = error
                 if sock is not None:
                     self._close_socket(sock)
-                gevent.sleep(self.CONNECT_RETRY_INTERVAL_SECONDS)
+                gevent.sleep(min(self.CONNECT_RETRY_INTERVAL_SECONDS, max(0, deadline - time.monotonic())))
         raise TimeoutError(f'timed out waiting for scrcpy control socket on tcp:{local_port}: {last_error}')
 
     def _close_socket(self, sock: Optional[socket.socket]) -> None:

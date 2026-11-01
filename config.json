@@ -1,6 +1,6 @@
 {
-  "sanity_mode": "grass",
+  "sanity_mode": "tl-9",
   "rouge_like": false,
   "grab_red_ticket": false,
-  "auto_chips": false
+  "auto_chips": true
 }

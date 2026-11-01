@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=/root/ah2
+Environment=AH2_SYSTEMD_UNIT=%n
 Environment=HTTP_PROXY=http://127.0.0.1:7890
 Environment=HTTPS_PROXY=http://127.0.0.1:7890
 ExecStartPre=-/usr/bin/git -C /root/ah2 pull --ff-only

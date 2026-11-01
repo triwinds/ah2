@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import subprocess
 import threading
 import time
 import base64
@@ -99,6 +100,7 @@ class WebAdmin:
         self._device_switch_lock = threading.Lock()
         self._restart_lock = threading.Lock()
         self._restart_requested = False
+        self._restart_error = None
         self._last_manual_trigger_time = None
 
         # Setup logging handler
@@ -280,6 +282,11 @@ class WebAdmin:
         @self.app.route('/')
         def index():
             return self._get_dashboard_html()
+
+        @self.app.route('/static/scheduler/<filename>')
+        def scheduler_asset(filename):
+            asset_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'scheduler')
+            return bottle.static_file(filename, root=asset_root)
 
         @self.app.route('/api/status')
         def api_status():
@@ -1449,6 +1456,8 @@ class WebAdmin:
         """Get current status of scheduler and emulator"""
         status = {
             'scheduler_running': self.scheduler.running,
+            'restart_pending': self._restart_requested,
+            'restart_error': self._restart_error,
             'jobs': []
         }
 
@@ -1492,19 +1501,62 @@ class WebAdmin:
             logger.error(f'Error reading dashboard template: {e}')
             return f"Error loading dashboard: {e}"
 
+    def _get_systemd_restart_command(self) -> Optional[list[str]]:
+        if sys.platform != 'linux':
+            return None
+
+        # The explicit marker also works with a private cgroup namespace. Older
+        # installations have no marker, so discover their unit from the cgroup.
+        unit = os.environ.get('AH2_SYSTEMD_UNIT')
+        if not unit and not os.environ.get('INVOCATION_ID'):
+            return None
+
+        cgroup_parts = []
+        try:
+            with open('/proc/self/cgroup', encoding='utf-8') as f:
+                for line in f:
+                    _, controllers, path = line.strip().split(':', 2)
+                    if controllers == 'name=systemd':
+                        cgroup_parts = path.split('/')
+                        break
+                    if controllers == '':
+                        cgroup_parts = path.split('/')
+        except OSError:
+            if not unit:
+                raise RuntimeError('无法识别当前 systemd 服务，请在 unit 中设置 AH2_SYSTEMD_UNIT')
+
+        user_service = any(part.startswith('user@') and part.endswith('.service')
+                           for part in cgroup_parts)
+        if not unit:
+            unit = next((part for part in reversed(cgroup_parts)
+                         if part.endswith('.service') and not part.startswith('user@')), None)
+        if not unit or not re.fullmatch(r'[\w.@:\\-]+\.service', unit, flags=re.ASCII):
+            raise RuntimeError('无法识别当前 systemd 服务，请在 unit 中设置 AH2_SYSTEMD_UNIT')
+
+        # Never wait for the stop job from inside the service being stopped.
+        return ['systemctl', *(['--user'] if user_service else []),
+                '--no-block', 'restart', unit]
+
     def _schedule_process_restart(self) -> bool:
         with self._restart_lock:
             if self._restart_requested:
                 return False
+            restart_command = self._get_systemd_restart_command()
             self._restart_requested = True
+            self._restart_error = None
 
-        threading.Thread(target=self._restart_process_worker, daemon=True).start()
-        logger.warning('Accepted web-triggered restart request for current process.')
+        try:
+            threading.Thread(target=self._restart_process_worker,
+                             args=(restart_command,), daemon=True).start()
+        except Exception:
+            with self._restart_lock:
+                self._restart_requested = False
+            raise
+        logger.warning('Accepted web-triggered restart request: %s', restart_command or 'exec')
         return True
 
-    def _restart_process_worker(self):
+    def _restart_process_worker(self, restart_command=None):
         time.sleep(1.0)
-        logger.warning('Restarting current process via exec: %s %s', sys.executable, sys.argv)
 
         try:
             for handler in logging.getLogger().handlers:
@@ -1513,17 +1565,25 @@ class WebAdmin:
                 except Exception:
                     pass
 
+            if restart_command:
+                logger.warning('Restarting systemd service: %s', restart_command)
+                subprocess.run(restart_command, check=True, capture_output=True,
+                               text=True, timeout=10)
+                return
+
             if not sys.executable:
                 raise RuntimeError('sys.executable is empty, cannot restart process')
 
             if not sys.argv:
                 raise RuntimeError('sys.argv is empty, cannot restart process')
 
+            logger.warning('Restarting current process via exec: %s %s', sys.executable, sys.argv)
             os.execvpe(sys.executable, [sys.executable, *sys.argv], os.environ.copy())
-        except Exception:
-            logger.exception('Failed to restart current process')
+        except Exception as error:
+            logger.exception('Failed to restart service')
             with self._restart_lock:
                 self._restart_requested = False
+                self._restart_error = str(getattr(error, 'stderr', None) or error).strip()
 
     def start(self):
         """Start the web server in a daemon thread"""

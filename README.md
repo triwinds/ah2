@@ -210,6 +210,17 @@ python3 akhelper.py auto   5-1 2   5-2 3
 
 请参考 [scripting_example.pyi](scripting_example.pyi) 编写自定义脚本。
 
+### Linux 调度服务重启
+
+Web 管理页面的“重启服务”在 systemd 托管时，通过 `systemctl --no-block restart` 重启当前 unit，
+由 systemd 停止服务进程及其子进程，再执行 `ExecStartPre` 和 `ExecStart`。
+普通命令行或 screen 启动时，继续替换当前 Python 进程。
+
+仓库中的 unit 使用 `AH2_SYSTEMD_UNIT=%n` 标记服务名；已有部署可通过 `INVOCATION_ID` 和 cgroup 自动识别。
+服务用户需要有重启该 unit 的权限；识别失败或提交重启失败时会显示错误。
+页面最多等待约两分钟，重启后的启动流程若失败，可查看 `journalctl -u ah2-schedule.service`。
+如果修改了 unit 文件，仍需先更新已安装的文件并执行 `systemctl daemon-reload`，再重启服务。
+
 ## 0x05 已知问题
 
 * 自动选关功能：点击随机偏移范围大小固定，且与分辨率无关

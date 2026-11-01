@@ -1,0 +1,18 @@
+--- a/server/src/main/java/com/genymobile/scrcpy/device/Streamer.java
++++ b/server/src/main/java/com/genymobile/scrcpy/device/Streamer.java
+@@ -85,4 +85,15 @@ public final class Streamer {
+     public void writePacket(ByteBuffer codecBuffer, MediaCodec.BufferInfo bufferInfo) throws IOException {
++        // Own a snapshot before socket I/O can block: some vendor codecs reuse
++        // output storage while a packet is being written (Redroid VA-API).
++        codecBuffer.clear();
++        codecBuffer.limit(bufferInfo.offset + bufferInfo.size);
++        codecBuffer.position(bufferInfo.offset);
++
++        ByteBuffer packet = ByteBuffer.allocate(bufferInfo.size);
++        packet.put(codecBuffer);
++        packet.flip();
++        codecBuffer = packet;
++
+         long pts = bufferInfo.presentationTimeUs;
+         boolean config = (bufferInfo.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
+         boolean keyFrame = (bufferInfo.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
