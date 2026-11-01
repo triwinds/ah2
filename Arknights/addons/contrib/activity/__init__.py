@@ -139,7 +139,7 @@ def remove_detect_cache(zone_id):
 class ActivityAddOn(AddonBase):
     def __init__(self, helper):
         super().__init__(helper)
-        self.delay_after_open_activity = 5
+        self.delay_after_open_activity = 8
 
     @navigator
     def nav(self, stage):
@@ -225,7 +225,7 @@ class ActivityAddOn(AddonBase):
         elif detect_result != [-1, -1]:
             self.open_target_activity(target_stage)
             logger.info(f'get detect result from cache: {detect_result}')
-            self.tap_point(detect_result, 2, randomness=(2, 2))
+            self.tap_point(detect_result, 5, randomness=(2, 2))
         return detect_result
 
     def detect_and_enter_zone(self, target_stage):
@@ -233,7 +233,7 @@ class ActivityAddOn(AddonBase):
         logger.info(f"target zone name: {zone_name}")
         screen = self.screenshot()
         box_center, max_score = detect_box(screen, zone_name)
-        self.tap_point(box_center, 2, randomness=(2, 2))
+        self.tap_point(box_center, 5, randomness=(2, 2))
         return box_center
 
     def open_terminal(self):
