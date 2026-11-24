@@ -187,7 +187,7 @@ def crop_to_min_bounding_rect(image: cv2.typing.MatLike):
     return image[y : y + h, x : x + w]
 
 
-def preprocess(img: cv2.typing.MatLike):
+def preprocess(img: cv2.typing.MatLike, threshold=180):
     """彩色图像二值化处理，增强数字可见性"""
     # 检查图像是否为彩色
     if len(img.shape) == 2:
@@ -196,7 +196,7 @@ def preprocess(img: cv2.typing.MatLike):
 
     # 创建较宽松的亮色阈值范围（包括浅灰、白色等亮色）
     # BGR格式
-    lower_bright = np.array([180, 180, 180])
+    lower_bright = np.array([threshold, threshold, threshold])
     upper_bright = np.array([255, 255, 255])
 
     # 小数点和小字号数字也是有效的连通区域，不能按固定尺寸当作噪声删除。
@@ -254,6 +254,11 @@ def do_num_ocr(numimg: Image):
 def get_quantity(itemimg, item_id=None):
     # richlogger = get_logger(__name__)
     numimg = imgops.scalecrop(itemimg, 0.40, 0.71, 0.86, 0.86)
+    if item_id == '3222':
+        # Isolate the white count from the guard chip pack's highlights.
+        bright = preprocess(numimg.convert('BGR').array, threshold=200)
+        if np.any(bright):
+            numimg = Image.fromarray(add_black_border(crop_to_min_bounding_rect(bright)))
     return do_num_ocr(numimg)
     # # thr = 110 if item_id != '30024' else 120
     # numimg = crop_blackedge(numimg)

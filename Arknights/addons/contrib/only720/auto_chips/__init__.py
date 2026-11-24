@@ -78,22 +78,16 @@ class AutoChips(AddonBase):
             self.load_chips(True)
 
     def load_chips(self, force_update=False):
-        my_items = load_inventory(self.helper, force_update, cache_key=cache_key)
+        chip_items = [item for item in arkplanner.get_all_items() if item['itemType'] == 'CHIP']
+        my_items = load_inventory(self.helper, force_update, cache_key=cache_key,
+                                  required_item_ids={item['itemId'] for item in chip_items})
         my_chips = []
-        all_items = arkplanner.get_all_items()
-        if not force_update and any(
-            my_items.get(item['itemId'], 0) is None
-            for item in all_items if item['itemType'] == 'CHIP'
-        ):
-            self.logger.info('Cached chip quantities are unknown, refresh inventory.')
-            my_items = load_inventory(self.helper, True, cache_key=cache_key)
-        for item in all_items:
-            if item['itemType'] == 'CHIP':
-                count = my_items.get(item['itemId'], 0)
-                if count is None:
-                    self.logger.warning('Unknown quantity for %s, skip this chip.', item['name'])
-                    continue
-                my_chips.append({**item, 'count': count})
+        for item in chip_items:
+            count = my_items.get(item['itemId'], 0)
+            if count is None:
+                self.logger.warning('Unknown quantity for %s, skip this chip.', item['name'])
+                continue
+            my_chips.append({**item, 'count': count})
         my_chips = sorted(my_chips, key=lambda x: x['count'])
         self.logger.info(f"my chips: {[(x['name'], x['count']) for x in my_chips]}")
         return my_chips

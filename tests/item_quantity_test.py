@@ -84,6 +84,10 @@ class ItemQuantityTest(unittest.TestCase):
             self.assertEqual(item.do_num_ocr(self.image), 40)
             engine.assert_called_once()
 
+    def test_guard_chip_pack_quantity_ignores_icon_highlights(self):
+        scene = cvimage.open(Path(__file__).parent / 'fixtures' / 'item_quantity_guard_chip_pack_3.png')
+        self.assertEqual(item.get_quantity(scene, '3222'), 3)
+
 
 if __name__ == '__main__':
     unittest.main()

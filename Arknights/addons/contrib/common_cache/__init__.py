@@ -135,13 +135,20 @@ def check_game_data_version():
 check_game_data_version()
 
 
-def load_inventory(helper: BaseAutomator, force_update=False, cache_key='%Y--%V'):
+def _unresolved_inventory_items(data, required_item_ids):
+    return sorted(item_id for item_id, quantity in data.items()
+                  if quantity is None and (required_item_ids is None or item_id in required_item_ids))
+
+
+def load_inventory(helper: BaseAutomator, force_update=False, cache_key='%Y--%V', *, required_item_ids=None):
     if os.path.exists(inventory_cache_file) and not force_update:
         with open(inventory_cache_file, 'r') as f:
             data = json.load(f)
-            if data.get('cacheTime') == datetime.now().strftime(cache_key):
+            if data.get('cacheTime') == datetime.now().strftime(cache_key) and (
+                required_item_ids is None or not _unresolved_inventory_items(data, required_item_ids)
+            ):
                 return data
-    return update_inventory(helper, cache_key=cache_key)
+    return update_inventory(helper, cache_key=cache_key, required_item_ids=required_item_ids)
 
 
 def _merge_inventory_data(merged_data, latest_data):
@@ -154,22 +161,20 @@ def _merge_inventory_data(merged_data, latest_data):
     return merged_data
 
 
-def update_inventory(helper: BaseAutomator, cache_key='%Y--%V'):
+def update_inventory(helper: BaseAutomator, cache_key='%Y--%V', *, required_item_ids=None):
     from Arknights.addons.inventory import InventoryAddon
-    retry_count = 0
-    data = None
-    merged_data = {}
-    while retry_count < 3:
-        retry_count += 1
-        latest_data = helper.addon(InventoryAddon).get_inventory_items(True, False)
-        merged_data = _merge_inventory_data(merged_data, latest_data)
-        data = merged_data
-        if None not in merged_data.values():
+    inventory = helper.addon(InventoryAddon)
+    data = {}
+    for attempt in range(1, 4):
+        _merge_inventory_data(data, inventory.get_inventory_items(True, False))
+        unresolved = _unresolved_inventory_items(data, required_item_ids)
+        if not unresolved:
             break
-        helper.logger.info('Inventory data contains None data after merge, retry...')
-    if data is None:
-        helper.logger.error('Failed to update inventory data.')
-        raise Exception('Failed to update inventory data.')
+        helper.logger.info('Unresolved inventory quantities after scan %d/3: %s', attempt, ', '.join(unresolved))
+    else:
+        helper.logger.warning('Failed to resolve inventory quantities after retries. Item IDs: %s',
+                              ', '.join(unresolved))
+
     data['cacheTime'] = datetime.now().strftime(cache_key)
     with open(inventory_cache_file, 'w') as f:
         json.dump(data, f)
