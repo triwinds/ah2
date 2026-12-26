@@ -1,5 +1,4 @@
 import time
-from random import randint
 from automator import AddonBase
 from .common import CommonAddon
 
@@ -16,6 +15,16 @@ class InventoryAddon(AddonBase):
             time.sleep(1)
         raise RuntimeError("进入仓库后未识别到物品图标")
 
+    def _next_inventory_page(self, retry=False):
+        # Drag horizontally inside the grid and hold to avoid skipping columns.
+        w, h = self.viewport
+        y = int(h * (0.35 if retry else 0.53))
+        self.helper.control.input.touch_swipe(
+            int(w * 0.80), y, int(w * 0.30), y,
+            move_duration=0.8, hold_before_release=0.2)
+        time.sleep(0.7)
+        return self.screenshot(cached=False)
+
     def get_inventory_items(self, show_item_name=False, only_normal_items=True):
         import imgreco.inventory
 
@@ -26,8 +35,8 @@ class InventoryAddon(AddonBase):
         items = []
         last_screen_items = None
         screenshot = self._wait_for_inventory_screen()
-        extra_move = randint(self.viewport[0] // 5, self.viewport[0] // 4) \
-            if self.control.device_config.screenshot_method == 'aah-agent' else 0
+        repeated = False
+        pages = 0
         item_ids = set()
         empty_screen_retry = 0
         while True:
@@ -35,6 +44,8 @@ class InventoryAddon(AddonBase):
                 screenshot, only_normal_items=only_normal_items)
             if not screen_items:
                 empty_screen_retry += 1
+                if pages == 1 and not only_normal_items and empty_screen_retry >= 3:
+                    raise RuntimeError("仓库首页后连续空页，拒绝保存不完整库存")
                 if last_screen_items is not None and empty_screen_retry >= 3:
                     self.logger.info("连续空页，视为仓库读取完毕")
                     break
@@ -48,8 +59,17 @@ class InventoryAddon(AddonBase):
             screen_item_ids = set([item['itemId'] for item in screen_items])
             screen_items_map = {item['itemId']: item['quantity'] for item in screen_items}
             if last_screen_items is not None and not screen_item_ids - last_screen_items:
+                if not repeated:
+                    self.logger.info("当前页没有新物品，换位置重试滑动")
+                    repeated = True
+                    screenshot = self._next_inventory_page(retry=True)
+                    continue
+                if pages == 1 and not only_normal_items:
+                    raise RuntimeError("仓库连续未翻过首页，拒绝保存不完整库存")
                 self.logger.info("读取完毕")
                 break
+            repeated = False
+            pages += 1
             if show_item_name:
                 name_map = {item['itemName']: item['quantity'] for item in screen_items}
                 self.logger.info('name_map: %s' % name_map)
@@ -61,9 +81,7 @@ class InventoryAddon(AddonBase):
                     continue
                 item_ids.add(item['itemId'])
                 items.append(item)
-            move = -randint(self.viewport[0] // 4, self.viewport[0] // 3) - extra_move
-            self.swipe_screen(move)
-            screenshot = self.screenshot()
+            screenshot = self._next_inventory_page()
         if show_item_name:
             self.logger.info('items_map: %s' % {item['itemName']: item['quantity'] for item in items})
         return {item['itemId']: item['quantity'] for item in items}

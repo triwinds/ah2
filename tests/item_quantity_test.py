@@ -84,6 +84,12 @@ class ItemQuantityTest(unittest.TestCase):
             self.assertEqual(item.do_num_ocr(self.image), 40)
             engine.assert_called_once()
 
+    def test_chip_stack_zero_is_unknown(self):
+        scene = cvimage.open(Path(__file__).parent / 'fixtures' / 'item_quantity_guard_chip_pack_3.png')
+        for chip_id in ['3211', '3212', '3242', '3282']:
+            with self.subTest(chip_id=chip_id), patch.object(item, 'do_num_ocr', return_value=0):
+                self.assertIsNone(item.get_quantity(scene, chip_id))
+
     def test_guard_chip_pack_quantity_ignores_icon_highlights(self):
         scene = cvimage.open(Path(__file__).parent / 'fixtures' / 'item_quantity_guard_chip_pack_3.png')
         self.assertEqual(item.get_quantity(scene, '3222'), 3)

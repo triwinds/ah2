@@ -81,6 +81,10 @@ class AutoChips(AddonBase):
         chip_items = [item for item in arkplanner.get_all_items() if item['itemType'] == 'CHIP']
         my_items = load_inventory(self.helper, force_update, cache_key=cache_key,
                                   required_item_ids={item['itemId'] for item in chip_items})
+        # Missing individual chips can mean zero. A missing category is not a count.
+        if not any(item['itemId'] in my_items for item in chip_items):
+            self.logger.warning('未扫描到任何芯片，跳过自动刷芯片')
+            return []
         my_chips = []
         for item in chip_items:
             count = my_items.get(item['itemId'], 0)

@@ -81,6 +81,18 @@ class AutoChipsTest(unittest.TestCase):
                 self.assertIsNone(json.loads(cache.read_text())['3222'])
                 self.addon.addon.assert_not_called()
 
+    def test_missing_chip_page_rechecks_cache_and_skips_combat(self):
+        scan = self.addon.helper.addon.return_value.get_inventory_items
+        scan.return_value = {'material': 12}
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / 'inventory.json'
+            original = json.dumps({'material': 99, 'cacheTime': datetime.now().strftime(auto_chips.cache_key)})
+            cache.write_text(original)
+            with patch.object(common_cache, 'inventory_cache_file', cache):
+                self.assertEqual(self.addon.load_chips(), [])
+                scan.assert_called_once()
+                self.assertEqual(cache.read_text(), original)
+
     def test_missing_chip_is_zero_and_materials_are_ignored(self):
         with patch.object(auto_chips, 'load_inventory', return_value={'chip2': 8, 'material': None}) as load:
             chips = self.addon.load_chips()

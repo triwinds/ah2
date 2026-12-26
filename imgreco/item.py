@@ -251,15 +251,38 @@ def do_num_ocr(numimg: Image):
     return quantity
 
 
+def _plain_count_label(mask):
+    # Only isolate unambiguous rows of full-height digits. Keep the color
+    # path for decimal points, 万, decorative highlights and other layouts.
+    h, w = mask.shape
+    boxes = cv2.connectedComponentsWithStats(mask)[2][1:]
+    return (1 <= len(boxes) <= 4 and
+            max(x + width for x, _, width, _, _ in boxes) >= 0.80 * w and
+            all(0.30 * h <= width <= 0.56 * h and 0.64 * h <= height <= 0.90 * h
+                for _, _, width, height, _ in boxes))
+
+
 def get_quantity(itemimg, item_id=None):
     # richlogger = get_logger(__name__)
-    numimg = imgops.scalecrop(itemimg, 0.40, 0.71, 0.86, 0.86)
-    if item_id == '3222':
-        # Isolate the white count from the guard chip pack's highlights.
-        bright = preprocess(numimg.convert('BGR').array, threshold=200)
-        if np.any(bright):
-            numimg = Image.fromarray(add_black_border(crop_to_min_bounding_rect(bright)))
-    return do_num_ocr(numimg)
+    # Large balances can extend far to the left of the normal count label.
+    if item_id in {'4001', '4003'}:
+        return do_num_ocr(imgops.scalecrop(itemimg, 0.115, 0.71, 0.83, 0.86))
+
+    # Exclude the bright outer rim of the icon. The label is right-aligned.
+    numimg = imgops.scalecrop(itemimg, 0.40, 0.71, 0.83, 0.86)
+    bright = preprocess(numimg.convert('BGR').array, threshold=200)
+    is_chip = bool(re.fullmatch(r'32[1-8][12]', item_id or ''))
+    if is_chip or item_id == '7003' or _plain_count_label(bright):
+        if not np.any(bright):
+            return None
+        isolated = Image.fromarray(add_black_border(crop_to_min_bounding_rect(bright)))
+        quantity = do_num_ocr(isolated)
+        # A visible chip stack has at least one item. Do not farm on a failed read.
+        if is_chip:
+            return quantity or None
+        if quantity:
+            return quantity
+    return do_num_ocr(imgops.scalecrop(itemimg, 0.40, 0.71, 0.86, 0.86))
     # # thr = 110 if item_id != '30024' else 120
     # numimg = crop_blackedge(numimg)
     # numimg = imgops.crop_blackedge2(numimg, 120)

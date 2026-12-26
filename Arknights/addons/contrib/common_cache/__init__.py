@@ -144,6 +144,8 @@ def load_inventory(helper: BaseAutomator, force_update=False, cache_key='%Y--%V'
     if os.path.exists(inventory_cache_file) and not force_update:
         with open(inventory_cache_file, 'r') as f:
             data = json.load(f)
+            if required_item_ids and not data.keys() & set(required_item_ids):
+                return update_inventory(helper, cache_key=cache_key, required_item_ids=required_item_ids)
             if data.get('cacheTime') == datetime.now().strftime(cache_key) and (
                 required_item_ids is None or not _unresolved_inventory_items(data, required_item_ids)
             ):
@@ -175,6 +177,9 @@ def update_inventory(helper: BaseAutomator, cache_key='%Y--%V', *, required_item
         helper.logger.warning('Failed to resolve inventory quantities after retries. Item IDs: %s',
                               ', '.join(unresolved))
 
+    if required_item_ids and not data.keys() & set(required_item_ids):
+        helper.logger.warning('库存不包含任何目标物品，保留之前的缓存')
+        return data
     data['cacheTime'] = datetime.now().strftime(cache_key)
     with open(inventory_cache_file, 'w') as f:
         json.dump(data, f)
