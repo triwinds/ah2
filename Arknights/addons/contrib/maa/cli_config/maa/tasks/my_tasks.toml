@@ -1,46 +1,98 @@
+version = 2
+start_game = false
+close_game = false
+
 [[tasks]]
-name = "Infrast"
 type = "Infrast"
+name = "Infrast"
+
 [tasks.params]
-#https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/master/src/MaaCore/Vision/Infrast/InfrastFacilityImageAnalyzer.cpp#L14
-# https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/master/src/MaaWpfGui/Models/AsstTasks/AsstInfrastTask.cs#L102
-facility = ["Training", "Trade", "Reception", "Mfg", "Control", "Power", "Office", "Dorm"]
-# "_NotUse"、"Money"、"SyntheticJade"、"CombatRecord"、"PureGold"、"OriginStone"、"Chip"
-# 交易站 SyntheticJade
+facility = [
+    "Training",
+    "Trade",
+    "Reception",
+    "Mfg",
+    "Control",
+    "Power",
+    "Office",
+    "Dorm",
+]
 drones = "Money"
 replenish = true
 continue_training = true
 
-
 [[tasks]]
-name = "Mall"
 type = "Mall"
+name = "Mall"
+
+[tasks.if]
+time_from = "20:00:00"
+timezone = "Local"
+
 [tasks.params]
 shopping = true
-buy_first = ["招聘许可", "龙门币"]
-blacklist = ["加急许可", "家具零件"]
-[[tasks.variants]]
-condition = { type = "Time", start = "20:00:00" }
-
+buy_first = [
+    "招聘许可",
+    "龙门币",
+]
+blacklist = [
+    "加急许可",
+    "家具零件",
+]
 
 [[tasks]]
-name = "Recruit"
 type = "Recruit"
+name = "Recruit"
+
+[[tasks.if.any]]
+time_from = "16:00:00"
+time_until = "20:00:00"
+timezone = "Local"
+
+[[tasks.if.any]]
+time_from = "04:00:00"
+time_until = "12:00:00"
+timezone = "Local"
+
 [tasks.params]
 refresh = true
-select = [5, 4, 1]
-confirm = [5, 4, 3, 1]
+select = [
+    5,
+    4,
+    1,
+]
+confirm = [
+    5,
+    4,
+    3,
+    1,
+]
 skip_robot = false
-[[tasks.variants]]
-condition = { type = "Time", start = "16:00:00", end = "20:00:00" }
-params = { times = 4, select = [5, 4, 1], confirm = [5, 4, 3, 1] }
-[[tasks.variants]]
-condition = { type = "Time", start = "04:00:00", end = "12:00:00" }
-params = { times = 4, select = [5, 4, 1], confirm = [5, 4, 3, 1] }
+
+[[tasks.overrides]]
+
+[tasks.overrides.if]
+time_from = "16:00:00"
+time_until = "20:00:00"
+timezone = "Local"
+
+[tasks.overrides.params]
+times = 4
+
+[[tasks.overrides]]
+
+[tasks.overrides.if]
+time_from = "04:00:00"
+time_until = "12:00:00"
+timezone = "Local"
+
+[tasks.overrides.params]
+times = 4
 
 [[tasks]]
-name = "Award"
 type = "Award"
+name = "Award"
+
 [tasks.params]
 award = true
 mail = true

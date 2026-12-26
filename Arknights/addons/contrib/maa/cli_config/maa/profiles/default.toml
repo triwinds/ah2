@@ -1,10 +1,14 @@
-[connection]
-adb_path = "/usr/bin/adb"
-device = "127.0.0.1:5555"
-config = "General"
+version = 2
+client_type = "Official"
 
-[instance_options]
+[connection]
+type = "ADB"
+address = "127.0.0.1:5555"
+adb_path = "/usr/bin/adb"
+config = "General"
 touch_mode = "MAATouch"
+adb_lite = false
+
+[behavior]
+auto_reconnect = "always"
 deployment_with_pause = false
-adb_lite_enabled = false
-kill_adb_on_exit = false

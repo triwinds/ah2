@@ -1,6 +1,10 @@
+version = 2
+start_game = false
+close_game = false
+
 [[tasks]]
-name = "Infrast"
 type = "Infrast"
+name = "Infrast"
 
 [tasks.params]
 facility = ["Training"]

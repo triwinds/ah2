@@ -475,20 +475,25 @@ def maa_fight(stage_code: str, times=None, expiring_medicine=None, timeout=1800)
     return _parse_fight_log(output)
 
 
-def maa_startup(timeout=120, client_type='Official', **kwargs):
+def maa_startup(timeout=120, client_type=None, **kwargs):
     """
     Enhanced MAA startup function with additional parameters
     
     Args:
         timeout: Startup timeout in seconds
-        client_type: Client type (Official, Bilibili, txwy)
+        client_type: Expected client if supplied. Config v2 selects it in the profile.
         **kwargs: Additional startup parameters
     """
     if not inited:
         init_maa_cli()
     
-    # Build startup command
-    cmd = ['startup', client_type]
+    # In maa-cli v0.8 the profile selects the client. No positional client is accepted.
+    if client_type is not None:
+        import tomllib
+        with (my_config_path / 'profiles' / 'default.toml').open('rb') as f:
+            if tomllib.load(f)['client_type'] != client_type:
+                raise ValueError('Requested client differs from the MAA profile')
+    cmd = ['startup']
     
     # Add additional parameters
     for key, value in kwargs.items():
