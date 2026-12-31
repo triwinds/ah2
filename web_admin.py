@@ -14,6 +14,7 @@ import time
 import base64
 import collections
 import sys
+import uuid
 from io import BytesIO
 from datetime import datetime, timedelta
 from typing import Optional
@@ -32,7 +33,7 @@ class MemoryLogHandler(logging.Handler):
         self.default_level = default_level
         self.buffer = collections.deque(maxlen=capacity)
         self.debug_logger_names = tuple(debug_logger_names or ())
-        self.sockets = set()
+        self.sockets = {}
         self.formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
     def _is_debug_passthrough_logger(self, logger_name: str) -> bool:
@@ -41,25 +42,46 @@ class MemoryLogHandler(logging.Handler):
             for name in self.debug_logger_names
         )
 
+    @staticmethod
+    def _send(ws, entry, with_cursor):
+        cursor, message = entry
+        if with_cursor:
+            message = json.dumps({'cursor': cursor, 'message': message}, ensure_ascii=False)
+        ws.send(message)
+
+    def subscribe(self, ws, after=None):
+        # Older dashboards without an "after" parameter expect plain text.
+        with_cursor = after is not None
+        while True:
+            with self.lock:
+                pending = []
+                for entry in reversed(self.buffer):
+                    if entry[0] == after:
+                        break
+                    pending.append(entry)
+                if not pending:
+                    self.sockets[ws] = with_cursor
+                    return
+
+            # Sending can yield to another greenlet. Catch up before going live.
+            for entry in reversed(pending):
+                self._send(ws, entry, with_cursor)
+                after = entry[0]
+
     def emit(self, record):
         try:
             if record.name == 'geventwebsocket.handler':
                 return
             if record.levelno < self.default_level and not self._is_debug_passthrough_logger(record.name):
                 return
-            msg = self.format(record)
-            self.buffer.append(msg)
-            
-            # Broadcast to connected websockets
-            dead_sockets = set()
-            for ws in self.sockets:
+            entry = (uuid.uuid4().hex, self.format(record))
+            self.buffer.append(entry)
+
+            for ws, with_cursor in list(self.sockets.items()):
                 try:
-                    ws.send(msg)
+                    self._send(ws, entry, with_cursor)
                 except Exception:
-                    dead_sockets.add(ws)
-            
-            for ws in dead_sockets:
-                self.sockets.remove(ws)
+                    self.sockets.pop(ws, None)
         except Exception:
             self.handleError(record)
 
@@ -126,23 +148,20 @@ class WebAdmin:
 
         @self.app.route('/api/logs/ws', apply=[websocket])
         def api_logs_ws(ws):
-            # Send existing logs
-            for msg in self.log_handler.buffer:
-                try:
-                    ws.send(msg)
-                except Exception:
-                    return
-
-            # Register socket
-            self.log_handler.sockets.add(ws)
-            
+            if ws is None:
+                bottle.response.status = 400
+                return 'WebSocket connection required'
             try:
+                self.log_handler.subscribe(ws, bottle.request.query.get('after'))
                 while True:
                     msg = ws.receive()
                     if msg is None:
                         break
+            except OSError:
+                # The peer may disconnect in the middle of a replay.
+                pass
             finally:
-                self.log_handler.sockets.discard(ws)
+                self.log_handler.sockets.pop(ws, None)
 
         @self.app.route('/api/control/ws', apply=[websocket])
         def api_control_ws(ws):

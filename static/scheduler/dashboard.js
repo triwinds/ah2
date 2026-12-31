@@ -1928,6 +1928,7 @@ const logTerminal = document.getElementById('log-terminal');
 const wsStatus = document.getElementById('ws-status');
 let reconnectTimer = null;
 let logWsShutdownRequested = false;
+let lastLogCursor = '0';
 let currentLogType = 'system'; // 'system' or 'maa'
 let allLogs = []; // Store all logs to filter on client side
 
@@ -1994,7 +1995,7 @@ document.querySelector('.log-tabs').addEventListener('keydown', event => {
 
 function closeLogWebSocket() {
     if (reconnectTimer) {
-        clearInterval(reconnectTimer);
+        clearTimeout(reconnectTimer);
         reconnectTimer = null;
     }
     if (ws) {
@@ -2012,51 +2013,41 @@ function closeLogWebSocket() {
 }
 
 function connectWebSocket() {
-    if (logWsShutdownRequested) {
+    if (logWsShutdownRequested || ws) {
         return;
     }
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/api/logs/ws`;
+    const wsUrl = `${protocol}//${window.location.host}/api/logs/ws?after=${encodeURIComponent(lastLogCursor)}`;
 
     ws = new WebSocket(wsUrl);
 
     ws.onopen = function () {
         if (wsStatus) wsStatus.innerHTML = '<span class="status-online">实时连接</span>';
-        if (reconnectTimer) {
-            clearInterval(reconnectTimer);
-            reconnectTimer = null;
-        }
     };
 
     ws.onmessage = function (event) {
         if (!logTerminal) return;
-        const msg = event.data;
-
-        // Store all logs
-        allLogs.push({
-            message: msg,
-            timestamp: Date.now(),
-            type: (msg.includes('MAA.output') || msg.includes('[MAA]')) ? 'maa' : 'system'
-        });
-
-        // Keep only recent logs to prevent memory issues
-        if (allLogs.length > 5000) {
-            allLogs = allLogs.slice(-3000);
+        // Static files may update before the running scheduler restarts.
+        if (!event.data.startsWith('{')) {
+            receiveLog(event.data);
+            return;
         }
-
-        // Display filtered logs
-        displayFilteredLogs();
+        const { cursor, message } = JSON.parse(event.data);
+        lastLogCursor = cursor;
+        receiveLog(message);
     };
 
     ws.onclose = function () {
+        ws = null;
         if (wsStatus) wsStatus.innerHTML = '<span class="status-offline">已断开，正在重连</span>';
         if (logWsShutdownRequested || pageTeardownRequested) {
             return;
         }
-        if (!reconnectTimer) {
-            reconnectTimer = setInterval(connectWebSocket, 3000);
-        }
+        reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            connectWebSocket();
+        }, 3000);
     };
 
     ws.onerror = function (error) {
@@ -2065,6 +2056,32 @@ function connectWebSocket() {
             ws.close();
         }
     };
+}
+
+function receiveLog(message) {
+    const type = (message.includes('MAA.output') || message.includes('[MAA]')) ? 'maa' : 'system';
+    allLogs.push({ message, type });
+
+    const removed = allLogs.length > 5000 ? allLogs.shift() : null;
+    if (removed?.type === currentLogType) {
+        logTerminal.firstElementChild.remove();
+    }
+    if (type === currentLogType) {
+        if (logTerminal.firstElementChild?.classList.contains('log-empty')) {
+            logTerminal.replaceChildren();
+        }
+        appendLogMessage(message, type);
+        if (document.getElementById('log-follow-toggle').checked) {
+            logTerminal.scrollTop = logTerminal.scrollHeight;
+        }
+    } else if (removed?.type !== currentLogType) {
+        return;
+    }
+    if (!logTerminal.childElementCount) {
+        displayFilteredLogs();
+    } else {
+        document.getElementById('log-count').textContent = `${logTerminal.childElementCount} 条日志`;
+    }
 }
 
 function displayFilteredLogs() {
@@ -2106,6 +2123,7 @@ function appendLogMessage(msg, type) {
 }
 
 function clearLogs() {
+    // Keep the cursor so a reconnect cannot restore cleared history.
     allLogs = [];
     displayFilteredLogs();
 }
