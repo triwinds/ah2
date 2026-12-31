@@ -1,12 +1,15 @@
 version = 2
 client_type = "Official"
 
-[connection]
-type = "ADB"
+[device]
+type = "Generic"
 address = "127.0.0.1:5555"
 adb_path = "/usr/bin/adb"
+
+[device.controller]
+type = "ADB"
 config = "General"
-touch_mode = "MAATouch"
+touch_mode = "MaaTouch"
 adb_lite = false
 
 [behavior]

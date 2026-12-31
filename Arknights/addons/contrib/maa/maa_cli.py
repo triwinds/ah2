@@ -64,6 +64,7 @@ class MaaTaskError(RuntimeError):
 
 def init_maa_cli():
     global inited
+    inited = False
     if not maa_path.exists():
         download_maa_cli()
     p = subprocess.Popen([maa_path, 'dir', 'config'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -76,6 +77,8 @@ def init_maa_cli():
     update_maa()
     ensure_maa_resource_compat()
     log_maa_cli_version()
+    # Validate the actual installed CLI/profile pair before starting a task.
+    execute_maa_command(['startup', '--dry-run', '--batch'], timeout=15)
     inited = True
 
 
@@ -569,27 +572,27 @@ def _parse_drop_items(text: str) -> list[Dict]:
 
 def update_maa():
     # Keep maa-cli, MaaCore, and its bundled resources on the beta channel.
-    logger.info('Updating maa-cli (beta)...')
-    process = subprocess.Popen([maa_path, 'self', 'update', 'beta'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    out, err = process.communicate()
-    out += err
-    update_cli_output = out.decode()
-    if process.returncode != 0 or 'error' in update_cli_output.lower():
-        logger.error(f'update maa-cli failed: {update_cli_output}')
-    else:
-        logger.info('maa-cli updated successfully')
-
-    logger.info('Updating MAA core and resources (beta)...')
-    process = subprocess.Popen([maa_path, 'update', 'beta'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    out, err = process.communicate()
-    out += err
-    update_output = out.decode()
-    if process.returncode != 0 or 'error' in update_output.lower():
-        logger.error(f'update MAA core and resources failed: {update_output}')
-        logger.info('trying to reinstall maa-cli and maa without removing the current binary first...')
-        download_maa_cli()
-    else:
-        logger.info('MAA core and resources updated successfully')
+    for component, args in (
+        ('maa-cli', ['self', 'update', 'beta']),
+        ('MAA core and resources', ['update', 'beta']),
+    ):
+        logger.info('Updating %s (beta)...', component)
+        for attempt in range(3):
+            result = subprocess.run([maa_path, *args], capture_output=True, text=True,
+                                    encoding='utf-8', errors='replace')
+            if not result.returncode:
+                logger.info('%s updated successfully', component)
+                break
+            output = (result.stdout + result.stderr).strip()
+            if attempt < 2 and re.search(r'network error|tls handshake eof|timed out', output, re.I):
+                delay = 2 ** attempt
+                logger.warning('Network error updating %s, retrying in %ds: %s', component, delay, output)
+                time.sleep(delay)
+                continue
+            # Hot updates can fail after MaaCore was installed. Reinstalling the
+            # stable CLI here can downgrade it to a version incompatible with v2.
+            logger.warning('Failed to update %s; keeping installed components: %s', component, output)
+            break
 
 
 if __name__ == '__main__':
